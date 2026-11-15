@@ -35,11 +35,17 @@ async function tx(store, mode, fn) {
 
 const req2p = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
-export const db = {
+// Almacenamiento local (navegador). Misma interfaz que cloud.js.
+export const localDb = {
+  mode: 'local',
   all: store => tx(store, 'readonly', s => req2p(s.getAll())),
   get: (store, key) => tx(store, 'readonly', s => req2p(s.get(key))),
-  put: (store, value, key) => tx(store, 'readwrite', s => { key === undefined ? s.put(value) : s.put(value, key); }),
-  putMany: (store, values) => tx(store, 'readwrite', s => { values.forEach(v => s.put(v)); }),
+  put: (store, value, key) => tx(store, 'readwrite', s => { key === undefined ? s.put(value) : s.put(value, key); }).then(() => value),
+  putMany: (store, values) => tx(store, 'readwrite', s => { values.forEach(v => s.put(v)); }).then(() => values),
   del: (store, key) => tx(store, 'readwrite', s => { s.delete(key); }),
   clear: store => tx(store, 'readwrite', s => { s.clear(); }),
+  // Fotos: en local la foto es un Blob dentro del propio gasto.
+  photoBlob: async e => e.photo || null,
+  photoSrc: () => null,
+  dropPhoto: async () => {},
 };

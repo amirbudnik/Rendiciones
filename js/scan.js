@@ -25,17 +25,61 @@ function buildSchema(categories) {
 
 export class ScanError extends Error {}
 
-export async function scanReceipt(blob, { apiKey, categories, currency }) {
+function buildPrompt(currency) {
+  return `Extrae los datos de esta boleta para una rendición de gastos.
+- Moneda esperada: ${currency}. En Chile y otros países hispanos el punto separa miles ("12.990" = 12990) y la coma separa decimales.
+- Usa el TOTAL final pagado (con impuestos y propina si está incluida), no subtotales ni el IVA.
+- Las fechas suelen venir como día/mes/año. Devuélvela como YYYY-MM-DD.
+- Elige la categoría de la lista que mejor corresponda al tipo de comercio o producto (por ejemplo, una estación de servicio es combustible).`;
+}
+
+function normalize(out, categories) {
+  if (!out || typeof out !== 'object') throw new ScanError('Respuesta inesperada al leer la boleta.');
+  if (out.is_receipt === false) throw new ScanError('La foto no parece ser una boleta.');
+  const amount = Number(out.amount);
+  return {
+    amount: amount > 0 ? amount : null,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(out.date) ? out.date : null,
+    category: categories.includes(out.category) ? out.category : null,
+    concept: String(out.concept ?? '').trim() || null,
+    docNumber: String(out.doc_number ?? '').trim() || null,
+  };
+}
+
+// Lectura usando la cuenta de Claude del usuario (app abierta dentro de claude.ai).
+async function scanWithClaudeAccount(sample, blob, { categories, currency }) {
+  const prompt = `${buildPrompt(currency)}
+
+Responde solo con un objeto JSON con estos campos:
+{"is_receipt": boolean, "amount": number (total pagado; 0 si no se lee), "date": "YYYY-MM-DD" ("" si no se lee), "category": una de ${JSON.stringify(categories)}, "concept": "descripción breve, máx. 6 palabras, con el comercio", "doc_number": "folio o número de boleta" ("" si no aparece)}
+Ejemplo: {"is_receipt": true, "amount": 12990, "date": "2026-11-10", "category": "${categories[0]}", "concept": "Almuerzo Restaurante El Parrón", "doc_number": "458712"}`;
+  try {
+    const out = await sample.json(prompt, { images: blob, effort: 'low' });
+    return normalize(out, categories);
+  } catch (err) {
+    if (err instanceof ScanError) throw err;
+    const msg = {
+      not_granted: 'No diste permiso para usar Claude en esta app. Puedes activarlo en el menú de permisos del artifact.',
+      sampling_disabled: 'Tu cuenta no tiene Claude disponible para esta app.',
+      rate_limited: 'Llegaste al límite de uso de tu cuenta de Claude por ahora. Intenta más tarde.',
+      session_expired: 'Tu sesión de Claude expiró. Vuelve a iniciar sesión.',
+      image_rejected: 'No se pudo usar esta foto. Prueba con otra.',
+      refused: 'No se pudo analizar esta imagen.',
+      invalid_json: 'Respuesta inesperada al leer la boleta. Toca "Leer boleta" para intentar de nuevo.',
+      cancelled: 'Lectura cancelada.',
+    }[err?.code];
+    throw new ScanError(msg || 'No se pudo leer la boleta. Completa los datos a mano.');
+  }
+}
+
+export async function scanReceipt(blob, { apiKey, sample, categories, currency }) {
+  if (sample) return scanWithClaudeAccount(sample, blob, { categories, currency });
   const Anthropic = await loadSdk();
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 90_000 });
   const dataUrl = await blobToDataURL(blob);
   const [, mediaType, data] = dataUrl.match(/^data:(.+?);base64,(.*)$/);
 
-  const prompt = `Extrae los datos de esta boleta para una rendición de gastos.
-- Moneda esperada: ${currency}. En Chile y otros países hispanos el punto separa miles ("12.990" = 12990) y la coma separa decimales.
-- Usa el TOTAL final pagado (con impuestos y propina si está incluida), no subtotales ni el IVA.
-- Las fechas suelen venir como día/mes/año. Devuélvela como YYYY-MM-DD.
-- Elige la categoría de la lista que mejor corresponda al tipo de comercio o producto (por ejemplo, una estación de servicio es combustible).`;
+  const prompt = buildPrompt(currency);
 
   let msg;
   try {
@@ -74,12 +118,5 @@ export async function scanReceipt(blob, { apiKey, categories, currency }) {
   } catch {
     throw new ScanError('Respuesta inesperada al leer la boleta.');
   }
-  if (!out.is_receipt) throw new ScanError('La foto no parece ser una boleta.');
-  return {
-    amount: out.amount > 0 ? out.amount : null,
-    date: /^\d{4}-\d{2}-\d{2}$/.test(out.date) ? out.date : null,
-    category: categories.includes(out.category) ? out.category : null,
-    concept: out.concept?.trim() || null,
-    docNumber: out.doc_number?.trim() || null,
-  };
+  return normalize(out, categories);
 }

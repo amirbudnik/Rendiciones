@@ -1,4 +1,6 @@
-import { db } from './db.js';
+import { localDb } from './db.js';
+import { cloudDb } from './cloud.js';
+import { detectClaude } from './platform.js';
 import {
   formatMoney, parseAmount, amountToInput, formatDate, longDate, todayISO,
   summarize, uid, compressImage, blobToDataURL, dataURLToBlob, slug,
@@ -26,9 +28,15 @@ const state = {
   scanSeq: 0,
 };
 
+let db = localDb;     // se cambia a cloudDb si la app corre dentro de Claude
+let claudeCaps = { inClaude: false };
+
 const money = v => formatMoney(v, state.settings.currency);
 const objectUrls = new Map();
+const hasPhoto = e => !!(e.photo || e.photoId);
+const getPhoto = e => db.photoBlob(e);
 function photoUrl(e) {
+  if (e.photoId) return db.photoSrc(e);
   if (!e.photo) return null;
   if (!objectUrls.has(e.id)) objectUrls.set(e.id, URL.createObjectURL(e.photo));
   return objectUrls.get(e.id);
@@ -178,9 +186,14 @@ function renderSettings() {
   $('#set-currency').value = state.settings.currency;
   $('#set-apikey').value = state.settings.apiKey || '';
   $('#set-autoscan').checked = state.settings.autoScan !== false;
+  $('#set-autoscan-claude').checked = state.settings.autoScan !== false;
   $('#apikey-status').textContent = state.settings.apiKey
     ? '✅ Lectura automática activada.'
     : 'Sin clave: tendrás que escribir los datos a mano.';
+  $('#scan-claude').hidden = !claudeCaps.sample;
+  $('#scan-apikey').hidden = !!claudeCaps.sample;
+  $('#local-backup-hint').hidden = db.mode === 'claude';
+  $('#cloud-backup-hint').hidden = db.mode !== 'claude';
   const ul = $('#cat-list');
   ul.innerHTML = '';
   state.settings.categories.forEach((cat, i) => {
@@ -194,7 +207,9 @@ function renderSettings() {
     li.append(span, up, ren, del);
     ul.append(li);
   });
-  if (navigator.storage?.estimate) {
+  if (db.mode === 'claude') {
+    $('#storage-info').textContent = `${state.expenses.length} gastos guardados en tu cuenta de Claude`;
+  } else if (navigator.storage?.estimate) {
     navigator.storage.estimate().then(({ usage }) => {
       $('#storage-info').textContent = `${state.expenses.length} gastos guardados · ${(usage / 1048576).toFixed(1)} MB usados`;
     });
@@ -289,16 +304,18 @@ async function onPhotoSelected(ev) {
   } finally {
     busy(false);
   }
-  if (state.settings.apiKey && state.settings.autoScan) runScan(false);
+  if (scanAvailable() && state.settings.autoScan !== false) runScan(false);
 }
 
 // ---------------------------------------------------------------- lectura automática
-function currentPhotoBlob() {
+async function currentPhotoBlob() {
   if (state.photoChanged) return state.photo?.blob || null;
-  return state.editing?.photo || null;
+  return state.editing ? getPhoto(state.editing) : null;
 }
+const scanAvailable = () => !!(claudeCaps.sample || state.settings.apiKey);
 function updateScanButton() {
-  $('#btn-scan').hidden = !currentPhotoBlob();
+  const has = state.photoChanged ? !!state.photo : !!(state.editing && hasPhoto(state.editing));
+  $('#btn-scan').hidden = !has;
 }
 function setScanStatus(text, kind = '') {
   const el = $('#scan-status');
@@ -314,17 +331,20 @@ function flash(el) {
 
 // force = true cuando el usuario toca "Leer boleta": reemplaza también lo que escribió.
 async function runScan(force) {
-  const blob = currentPhotoBlob();
-  if (!blob) return;
-  if (!state.settings.apiKey) {
-    setScanStatus('Para leer boletas automáticamente, agrega tu clave de API en Ajustes.', 'error');
+  if (!scanAvailable()) {
+    setScanStatus(claudeCaps.inClaude
+      ? 'Esta vista no puede enviar fotos a Claude. Abre la app en claude.ai o en la app de Claude.'
+      : 'Para leer boletas automáticamente, abre la app desde Claude o agrega una clave de API en Ajustes.', 'error');
     return;
   }
   const seq = ++state.scanSeq;
   setScanStatus('✨ Leyendo la boleta…', 'loading');
   $('#btn-scan').disabled = true;
   try {
+    const blob = await currentPhotoBlob();
+    if (!blob) throw new ScanError('No se pudo cargar la foto.');
     const r = await scanReceipt(blob, {
+      sample: claudeCaps.sample,
       apiKey: state.settings.apiKey,
       categories: state.settings.categories,
       currency: state.settings.currency,
@@ -368,26 +388,39 @@ async function saveForm(ev) {
   const prev = state.editing;
   const e = prev ? { ...prev } : { id: uid(), createdAt: Date.now(), photo: null };
   Object.assign(e, { amount, date, concept, category, docNumber: $('#f-doc').value.trim(), status: $('#f-status').value });
+  const oldPhotoId = state.photoChanged ? e.photoId : null;
   if (state.photoChanged) {
     e.photo = state.photo?.blob || null;
-    e.photoW = state.photo?.width;
-    e.photoH = state.photo?.height;
+    e.photoId = null;
+    e.photoW = state.photo?.width ?? null;
+    e.photoH = state.photo?.height ?? null;
     dropPhotoUrl(e.id);
   }
   if (e.status === 'pendiente') delete e.reportId;
 
-  await db.put('expenses', e);
-  const i = state.expenses.findIndex(x => x.id === e.id);
-  if (i >= 0) state.expenses[i] = e; else state.expenses.push(e);
+  let stored;
+  try {
+    busy('Guardando…');
+    stored = await db.put('expenses', e);
+  } catch (err) {
+    console.error(err);
+    return toast(storageError(err));
+  } finally {
+    busy(false);
+  }
+  if (oldPhotoId) db.dropPhoto(oldPhotoId);
+  const i = state.expenses.findIndex(x => x.id === stored.id);
+  if (i >= 0) state.expenses[i] = stored; else state.expenses.push(stored);
   $('#expense-dialog').close();
   render();
-  toast(e.photo ? 'Gasto guardado' : 'Gasto guardado (sin foto de boleta)');
+  toast(hasPhoto(stored) ? 'Gasto guardado' : 'Gasto guardado (sin foto de boleta)');
 }
 
 async function deleteExpense() {
   const e = state.editing;
-  if (!e || !confirm(`¿Eliminar "${e.concept}" por ${money(e.amount)}?`)) return;
+  if (!e || !(await ask(`¿Eliminar "${e.concept}" por ${money(e.amount)}?`, { ok: 'Eliminar', danger: true }))) return;
   await db.del('expenses', e.id);
+  if (e.photoId) db.dropPhoto(e.photoId);
   dropPhotoUrl(e.id);
   state.expenses = state.expenses.filter(x => x.id !== e.id);
   $('#expense-dialog').close();
@@ -407,6 +440,15 @@ function defaultTitle() {
 const currentTitle = () => $('#report-title').value.trim() || defaultTitle();
 
 async function deliver(blob, filename, title) {
+  if (claudeCaps.downloads) {
+    try {
+      await claudeCaps.downloads.save({ filename, data: blob });
+    } catch (err) {
+      if (err?.code !== 'declined') toast('No se pudo descargar el archivo');
+    }
+    return;
+  }
+  if (claudeCaps.inClaude) return toast('Las descargas no están disponibles en esta vista');
   const file = new File([blob], filename, { type: blob.type });
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -427,11 +469,11 @@ async function deliver(blob, filename, title) {
 
 async function exportPdf(expenses, title) {
   if (!window.jspdf) return toast('El generador de PDF aún está cargando, intenta de nuevo');
-  const missing = expenses.filter(e => !e.photo).length;
-  if (missing && !confirm(`${missing} gasto(s) no tienen foto de boleta. ¿Generar el PDF igual?`)) return;
+  const missing = expenses.filter(e => !hasPhoto(e)).length;
+  if (missing && !(await ask(`${missing} gasto(s) no tienen foto de boleta. ¿Generar el PDF igual?`, { ok: 'Generar PDF' }))) return;
   try {
     busy('Generando PDF…');
-    const blob = await buildPdf({ expenses, title, name: state.settings.name, currency: state.settings.currency });
+    const blob = await buildPdf({ expenses, title, name: state.settings.name, currency: state.settings.currency, getPhoto });
     busy(false);
     await deliver(blob, `${slug(title)}.pdf`, title);
     return true;
@@ -452,7 +494,7 @@ async function closeReport() {
   const p = pending();
   if (!p.length) return;
   const title = currentTitle();
-  if (!confirm(`¿Cerrar "${title}" y marcar ${p.length} gasto(s) por ${money(p.reduce((s, e) => s + e.amount, 0))} como rendidos?`)) return;
+  if (!(await ask(`¿Cerrar "${title}" y marcar ${p.length} gasto(s) por ${money(p.reduce((s, e) => s + e.amount, 0))} como rendidos?`, { ok: 'Marcar como rendidos' }))) return;
   const report = { id: uid(), title, createdAt: Date.now() };
   p.forEach(e => { e.status = 'rendido'; e.reportId = report.id; });
   await db.put('reports', report);
@@ -465,7 +507,7 @@ async function closeReport() {
 }
 
 async function reopenReport(report, items) {
-  if (!confirm(`¿Reabrir "${report.title}"? Sus ${items.length} gastos volverán a quedar pendientes.`)) return;
+  if (!(await ask(`¿Reabrir "${report.title}"? Sus ${items.length} gastos volverán a quedar pendientes.`, { ok: 'Reabrir' }))) return;
   items.forEach(e => { e.status = 'pendiente'; delete e.reportId; });
   await db.putMany('expenses', items);
   await db.del('reports', report.id);
@@ -494,7 +536,7 @@ async function moveCat(i, d) {
 }
 async function renameCat(i) {
   const old = state.settings.categories[i];
-  const name = prompt('Nuevo nombre de la categoría', old)?.trim();
+  const name = (await ask('Nuevo nombre de la categoría', { input: old, ok: 'Guardar' }))?.trim?.();
   if (!name || name === old) return;
   state.settings.categories = state.settings.categories.map((c, j) => (j === i ? name : c));
   const affected = state.expenses.filter(e => e.category === old);
@@ -505,7 +547,7 @@ async function renameCat(i) {
 }
 async function deleteCat(i) {
   const cat = state.settings.categories[i];
-  if (!confirm(`¿Quitar la categoría "${cat}"? Los gastos existentes la conservan.`)) return;
+  if (!(await ask(`¿Quitar la categoría "${cat}"? Los gastos existentes la conservan.`, { ok: 'Quitar', danger: true }))) return;
   state.settings.categories = state.settings.categories.filter((_, j) => j !== i);
   await saveSettings();
   renderSettings();
@@ -516,7 +558,7 @@ async function backup() {
   busy('Preparando respaldo…');
   try {
     const expenses = await Promise.all(state.expenses.map(async e => ({
-      ...e, photo: e.photo ? await blobToDataURL(e.photo) : null,
+      ...e, photoId: undefined, photo: hasPhoto(e) ? await getPhoto(e).then(b => (b ? blobToDataURL(b) : null)).catch(() => null) : null,
     })));
     const data = { app: 'rendiciones', version: 1, exportedAt: new Date().toISOString(), settings: { ...state.settings, apiKey: undefined }, reports: state.reports, expenses };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -534,7 +576,7 @@ async function restore(ev) {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'rendiciones') throw new Error('formato');
-    if (!confirm(`El respaldo tiene ${data.expenses.length} gastos. Se combinarán con los actuales (los repetidos se reemplazan). ¿Continuar?`)) return;
+    if (!(await ask(`El respaldo tiene ${data.expenses.length} gastos. Se combinarán con los actuales (los repetidos se reemplazan). ¿Continuar?`, { ok: 'Restaurar' }))) return;
     busy('Restaurando…');
     const expenses = await Promise.all(data.expenses.map(async e => ({ ...e, photo: e.photo ? await dataURLToBlob(e.photo) : null })));
     await db.putMany('expenses', expenses);
@@ -558,9 +600,17 @@ async function restore(ev) {
 }
 
 async function wipe() {
-  if (!confirm('¿Borrar TODOS los gastos, fotos y rendiciones de este teléfono? Esta acción no se puede deshacer.')) return;
-  if (prompt('Escribe BORRAR para confirmar') !== 'BORRAR') return;
-  await Promise.all([db.clear('expenses'), db.clear('reports')]);
+  const where = db.mode === 'claude' ? 'de tu cuenta' : 'de este teléfono';
+  const typed = await ask(`¿Borrar TODOS los gastos, fotos y rendiciones ${where}? Esta acción no se puede deshacer. Escribe BORRAR para confirmar.`, { input: '', ok: 'Borrar todo', danger: true });
+  if (typed?.trim?.().toUpperCase() !== 'BORRAR') return;
+  busy('Borrando…');
+  try {
+    for (const e of state.expenses) if (e.photoId) await db.dropPhoto(e.photoId);
+    await db.clear('expenses');
+    await db.clear('reports');
+  } finally {
+    busy(false);
+  }
   state.expenses = [];
   state.reports = [];
   render();
@@ -592,8 +642,43 @@ async function copy(text, msg) {
     await navigator.clipboard.writeText(text);
     toast(msg);
   } catch {
-    prompt('Copia este monto:', text);
+    toast(`Monto: ${text} (cópialo a mano)`);
   }
+}
+
+function storageError(err) {
+  const code = err?.code;
+  if (code === 'quota_exceeded' || code === 'quota_or_state') return 'Se llenó el espacio de la app. Borra rendiciones antiguas.';
+  if (code === 'too_large') return 'La foto es demasiado grande.';
+  return 'No se pudo guardar. Revisa tu conexión e intenta de nuevo.';
+}
+
+// Diálogo propio (los confirm/prompt del navegador no funcionan dentro de Claude).
+// Devuelve true/false, o el texto escrito si se pasa `input`; null si se cancela.
+function ask(message, { ok = 'Aceptar', input = null, danger = false } = {}) {
+  const dlg = $('#ask-dialog');
+  $('#ask-message').textContent = message;
+  const field = $('#ask-input');
+  field.hidden = input === null;
+  field.value = input ?? '';
+  const okBtn = $('#ask-ok');
+  okBtn.textContent = ok;
+  okBtn.classList.toggle('danger-fill', danger);
+  return new Promise(resolve => {
+    const done = val => {
+      dlg.removeEventListener('close', onClose);
+      okBtn.onclick = null;
+      $('#ask-cancel').onclick = null;
+      if (dlg.open) dlg.close();
+      resolve(val);
+    };
+    const onClose = () => done(input === null ? false : null);
+    dlg.addEventListener('close', onClose);
+    okBtn.onclick = ev => { ev.preventDefault(); done(input === null ? true : field.value); };
+    $('#ask-cancel').onclick = () => done(input === null ? false : null);
+    dlg.showModal();
+    if (input !== null) field.focus();
+  });
 }
 
 // ---------------------------------------------------------------- eventos
@@ -642,7 +727,7 @@ function bind() {
   $('#set-name').addEventListener('change', async ev => { state.settings.name = ev.target.value.trim(); await saveSettings(); });
   $('#set-currency').addEventListener('change', async ev => { state.settings.currency = ev.target.value; await saveSettings(); render(); });
   $('#set-apikey').addEventListener('change', async ev => { state.settings.apiKey = ev.target.value.trim(); await saveSettings(); renderSettings(); });
-  $('#set-autoscan').addEventListener('change', async ev => { state.settings.autoScan = ev.target.checked; await saveSettings(); });
+  ['#set-autoscan', '#set-autoscan-claude'].forEach(sel => $(sel).addEventListener('change', async ev => { state.settings.autoScan = ev.target.checked; await saveSettings(); renderSettings(); }));
   $('#cat-form').addEventListener('submit', addCat);
   $('#btn-backup').addEventListener('click', backup);
   $('#restore-input').addEventListener('change', restore);
@@ -652,11 +737,25 @@ function bind() {
 // ---------------------------------------------------------------- inicio
 (async function init() {
   bind();
-  await load();
+  if (window.claude?.use) {
+    busy('Conectando con tu cuenta de Claude…');
+    claudeCaps = await detectClaude().catch(() => ({ inClaude: false }));
+    if (claudeCaps.store) db = cloudDb(claudeCaps.store, claudeCaps.assets, claudeCaps.uid);
+    document.documentElement.classList.toggle('in-claude', claudeCaps.inClaude);
+  }
+  try {
+    busy('Cargando…');
+    await load();
+  } catch (err) {
+    console.error(err);
+    toast('No se pudieron cargar tus gastos. Recarga la app.');
+  } finally {
+    busy(false);
+  }
   $('#report-title').placeholder = defaultTitle();
   render();
-  navigator.storage?.persist?.();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  if (db.mode === 'local') navigator.storage?.persist?.();
+  if (!window.claude && 'serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 })();

@@ -1,7 +1,7 @@
 // Generación del PDF de rendición (tabla resumen + detalle + fotos de boletas) y CSV.
 import { formatMoney, formatDate, summarize, blobToDataURL } from './util.js';
 
-export async function buildPdf({ expenses, title, name, currency }) {
+export async function buildPdf({ expenses, title, name, currency, getPhoto }) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
@@ -90,8 +90,9 @@ export async function buildPdf({ expenses, title, name, currency }) {
     doc.text(doc.splitTextToSize(e.concept, W - 2 * M)[0], M, 27);
 
     const top = 32, maxW = W - 2 * M, maxH = H - top - M;
-    if (e.photo) {
-      const dataUrl = await blobToDataURL(e.photo);
+    const photo = await getPhoto(e).catch(() => null);
+    if (photo) {
+      const dataUrl = await blobToDataURL(photo);
       const iw = e.photoW || 1000, ih = e.photoH || 1400;
       const scale = Math.min(maxW / iw, maxH / ih);
       const w = iw * scale, h = ih * scale;

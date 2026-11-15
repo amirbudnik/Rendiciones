@@ -89,8 +89,15 @@
       </div>
 
       <h2 class="section-title">Lectura automática de boletas</h2>
-      <div class="card">
-        <p class="hint">Al sacar la foto, la app lee la boleta con IA (Claude) y completa monto, fecha, concepto, N° de boleta y categoría. Necesitas una clave de API de Anthropic (se crea en <strong>console.anthropic.com</strong>, cobra por uso: aprox. 1 a 2 centavos de dólar por boleta). La clave queda guardada solo en este teléfono y no se incluye en los respaldos.</p>
+      <div class="card" id="scan-claude" hidden>
+        <p class="hint">✅ Conectada a tu cuenta de Claude. Al sacar la foto, Claude lee la boleta y completa monto, fecha, concepto, N° de boleta y categoría. Usa tu plan de Claude, sin clave de API. La primera vez Claude te pedirá permiso.</p>
+        <label class="check">
+          <input id="set-autoscan-claude" type="checkbox" checked>
+          <span>Leer la boleta automáticamente al tomar la foto</span>
+        </label>
+      </div>
+      <div class="card" id="scan-apikey">
+        <p class="hint">Si abres esta app desde Claude (claude.ai o la app de Claude), lee las boletas con tu cuenta de Claude y no necesitas clave. Fuera de Claude, al sacar la foto, la app lee la boleta con IA (Claude) y completa monto, fecha, concepto, N° de boleta y categoría. Necesitas una clave de API de Anthropic (se crea en <strong>console.anthropic.com</strong>, cobra por uso: aprox. 1 a 2 centavos de dólar por boleta). La clave queda guardada solo en este teléfono y no se incluye en los respaldos.</p>
         <label class="field">
           <span>Clave de API de Anthropic</span>
           <input id="set-apikey" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
@@ -113,7 +120,8 @@
 
       <h2 class="section-title">Respaldo</h2>
       <div class="card">
-        <p class="hint">Los datos se guardan solo en este teléfono. Descarga un respaldo de vez en cuando (incluye las fotos).</p>
+        <p class="hint" id="local-backup-hint">Los datos se guardan solo en este teléfono. Descarga un respaldo de vez en cuando (incluye las fotos).</p>
+        <p class="hint" id="cloud-backup-hint" hidden>Tus gastos y fotos se guardan en tu cuenta de Claude, solo visibles para ti, y los ves desde cualquier dispositivo. Para traer gastos de la versión del teléfono, descarga ahí un respaldo y restáuralo aquí.</p>
         <button id="btn-backup" class="btn block">⬇️ Descargar respaldo</button>
         <label class="btn block file-btn">⬆️ Restaurar respaldo
           <input id="restore-input" type="file" accept="application/json,.json" hidden>
@@ -199,6 +207,17 @@
   <dialog id="viewer" class="viewer">
     <img id="viewer-img" alt="Boleta">
     <button class="btn" id="viewer-close">Cerrar</button>
+  </dialog>
+
+  <dialog id="ask-dialog" class="ask">
+    <form method="dialog">
+      <p id="ask-message"></p>
+      <input id="ask-input" type="text" autocomplete="off" hidden>
+      <div class="ask-actions">
+        <button type="button" class="btn" id="ask-cancel">Cancelar</button>
+        <button type="submit" class="btn primary" id="ask-ok">Aceptar</button>
+      </div>
+    </form>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

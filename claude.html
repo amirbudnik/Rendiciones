@@ -1,0 +1,214 @@
+<!-- Generado por scripts/build_claude_html.py a partir de index.html. No editar a mano. -->
+<title>Rendiciones</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+  <meta name="description" content="Registra tus gastos con foto de la boleta y genera la rendición en PDF.">
+  <link rel="stylesheet" href="css/styles.css">
+  <header class="topbar">
+    <h1 id="view-title">Gastos</h1>
+  </header>
+
+  <main>
+    <!-- ============ GASTOS ============ -->
+    <section id="view-gastos" class="view active">
+      <div class="segmented" role="tablist" aria-label="Filtro">
+        <button data-filter="pendiente" class="seg active">Pendientes</button>
+        <button data-filter="rendido" class="seg">Rendidos</button>
+        <button data-filter="todos" class="seg">Todos</button>
+      </div>
+      <div class="total-card">
+        <span id="list-total-label">Total pendiente</span>
+        <strong id="list-total">$0</strong>
+        <small id="list-count">0 gastos</small>
+      </div>
+      <ul id="expense-list" class="expense-list"></ul>
+      <div id="empty-state" class="empty" hidden>
+        <p>Aún no tienes gastos aquí.</p>
+        <p>Toca <strong>＋</strong> para agregar tu primera boleta.</p>
+      </div>
+    </section>
+
+    <!-- ============ RESUMEN ============ -->
+    <section id="view-resumen" class="view">
+      <p class="hint">Gastos <strong>pendientes</strong> agrupados por categoría. Toca un monto para copiarlo y pegarlo en la plataforma.</p>
+      <div class="card">
+        <table class="summary-table">
+          <thead><tr><th>Categoría</th><th class="num">N°</th><th class="num">Monto</th></tr></thead>
+          <tbody id="summary-body"></tbody>
+          <tfoot><tr><th>Total</th><th class="num" id="summary-count">0</th><th class="num" id="summary-total">$0</th></tr></tfoot>
+        </table>
+      </div>
+
+      <div class="card">
+        <label class="field">
+          <span>Título de la rendición</span>
+          <input id="report-title" type="text" placeholder="Ej: Rendición noviembre 2026">
+        </label>
+        <button id="btn-pdf" class="btn primary block">📄 Generar PDF (resumen + boletas)</button>
+        <button id="btn-csv" class="btn block">📊 Exportar tabla Excel (CSV)</button>
+        <button id="btn-mark" class="btn block">✅ Marcar pendientes como rendidos</button>
+      </div>
+
+      <h2 class="section-title">Rendiciones anteriores</h2>
+      <ul id="report-list" class="report-list"></ul>
+      <p id="report-empty" class="hint">Todavía no has cerrado ninguna rendición.</p>
+    </section>
+
+    <!-- ============ AJUSTES ============ -->
+    <section id="view-ajustes" class="view">
+      <div class="card">
+        <label class="field">
+          <span>Tu nombre (aparece en el PDF)</span>
+          <input id="set-name" type="text" autocomplete="name">
+        </label>
+        <label class="field">
+          <span>Moneda</span>
+          <select id="set-currency">
+            <option value="CLP">Peso chileno (CLP)</option>
+            <option value="USD">Dólar (USD)</option>
+            <option value="EUR">Euro (EUR)</option>
+            <option value="PEN">Sol peruano (PEN)</option>
+            <option value="ARS">Peso argentino (ARS)</option>
+            <option value="MXN">Peso mexicano (MXN)</option>
+            <option value="COP">Peso colombiano (COP)</option>
+            <option value="UYU">Peso uruguayo (UYU)</option>
+          </select>
+        </label>
+      </div>
+
+      <h2 class="section-title">Lectura automática de boletas</h2>
+      <div class="card" id="scan-claude" hidden>
+        <p class="hint">✅ Conectada a tu cuenta de Claude. Al sacar la foto, Claude lee la boleta y completa monto, fecha, concepto, N° de boleta y categoría. Usa tu plan de Claude, sin clave de API. La primera vez Claude te pedirá permiso.</p>
+        <label class="check">
+          <input id="set-autoscan-claude" type="checkbox" checked>
+          <span>Leer la boleta automáticamente al tomar la foto</span>
+        </label>
+      </div>
+      <div class="card" id="scan-apikey">
+        <p class="hint">Si abres esta app desde Claude (claude.ai o la app de Claude), lee las boletas con tu cuenta de Claude y no necesitas clave. Fuera de Claude, al sacar la foto, la app lee la boleta con IA (Claude) y completa monto, fecha, concepto, N° de boleta y categoría. Necesitas una clave de API de Anthropic (se crea en <strong>console.anthropic.com</strong>, cobra por uso: aprox. 1 a 2 centavos de dólar por boleta). La clave queda guardada solo en este teléfono y no se incluye en los respaldos.</p>
+        <label class="field">
+          <span>Clave de API de Anthropic</span>
+          <input id="set-apikey" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="check">
+          <input id="set-autoscan" type="checkbox" checked>
+          <span>Leer la boleta automáticamente al tomar la foto</span>
+        </label>
+        <p class="hint" id="apikey-status"></p>
+      </div>
+
+      <h2 class="section-title">Categorías</h2>
+      <div class="card">
+        <ul id="cat-list" class="cat-list"></ul>
+        <form id="cat-form" class="inline-form">
+          <input id="cat-new" type="text" placeholder="Nueva categoría" required>
+          <button class="btn primary" type="submit">Agregar</button>
+        </form>
+      </div>
+
+      <h2 class="section-title">Respaldo</h2>
+      <div class="card">
+        <p class="hint" id="local-backup-hint">Los datos se guardan solo en este teléfono. Descarga un respaldo de vez en cuando (incluye las fotos).</p>
+        <p class="hint" id="cloud-backup-hint" hidden>Tus gastos y fotos se guardan en tu cuenta de Claude, solo visibles para ti, y los ves desde cualquier dispositivo. Para traer gastos de la versión del teléfono, descarga ahí un respaldo y restáuralo aquí.</p>
+        <button id="btn-backup" class="btn block">⬇️ Descargar respaldo</button>
+        <label class="btn block file-btn">⬆️ Restaurar respaldo
+          <input id="restore-input" type="file" accept="application/json,.json" hidden>
+        </label>
+        <button id="btn-wipe" class="btn danger block">🗑️ Borrar todos los datos</button>
+      </div>
+      <p class="hint center" id="storage-info"></p>
+    </section>
+  </main>
+
+  <button id="fab" class="fab" aria-label="Agregar gasto">＋</button>
+
+  <nav class="tabbar">
+    <button data-view="gastos" class="tab active"><span>🧾</span>Gastos</button>
+    <button data-view="resumen" class="tab"><span>📋</span>Resumen</button>
+    <button data-view="ajustes" class="tab"><span>⚙️</span>Ajustes</button>
+  </nav>
+
+  <!-- ============ FORMULARIO GASTO ============ -->
+  <dialog id="expense-dialog" class="sheet">
+    <form id="expense-form" method="dialog">
+      <div class="sheet-head">
+        <button type="button" class="link" id="btn-cancel">Cancelar</button>
+        <h2 id="form-title">Nuevo gasto</h2>
+        <button type="submit" class="link strong" id="btn-save">Guardar</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="photo-box" id="photo-box">
+          <img id="photo-preview" alt="Foto de la boleta" hidden>
+          <div id="photo-placeholder" class="photo-placeholder">
+            <span>📷</span>
+            <p>Foto de la boleta</p>
+          </div>
+        </div>
+        <div class="photo-actions">
+          <label class="btn primary">📷 Tomar foto
+            <input id="photo-camera" type="file" accept="image/*" capture="environment" hidden>
+          </label>
+          <label class="btn">🖼️ Galería
+            <input id="photo-gallery" type="file" accept="image/*" hidden>
+          </label>
+          <button type="button" class="btn" id="btn-photo-remove" hidden>Quitar</button>
+        </div>
+        <button type="button" class="btn block scan-btn" id="btn-scan" hidden>✨ Leer boleta (monto, fecha y categoría)</button>
+        <div id="scan-status" class="scan-status" role="status" aria-live="polite" hidden></div>
+
+        <label class="field">
+          <span>Monto *</span>
+          <input id="f-amount" type="text" inputmode="decimal" placeholder="0" required autocomplete="off">
+        </label>
+        <label class="field">
+          <span>Fecha *</span>
+          <input id="f-date" type="date" required>
+        </label>
+        <label class="field">
+          <span>Concepto *</span>
+          <input id="f-concept" type="text" placeholder="Ej: Almuerzo con cliente" required list="concept-suggestions" autocomplete="off">
+          <datalist id="concept-suggestions"></datalist>
+        </label>
+        <div class="field">
+          <span>Categoría *</span>
+          <div id="f-category" class="chips" role="radiogroup"></div>
+        </div>
+        <label class="field">
+          <span>N° de boleta / factura (opcional)</span>
+          <input id="f-doc" type="text" inputmode="numeric" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>Estado</span>
+          <select id="f-status">
+            <option value="pendiente">Pendiente de rendir</option>
+            <option value="rendido">Ya rendido</option>
+          </select>
+        </label>
+
+        <button type="button" id="btn-delete" class="btn danger block" hidden>Eliminar gasto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Visor de foto -->
+  <dialog id="viewer" class="viewer">
+    <img id="viewer-img" alt="Boleta">
+    <button class="btn" id="viewer-close">Cerrar</button>
+  </dialog>
+
+  <dialog id="ask-dialog" class="ask">
+    <form method="dialog">
+      <p id="ask-message"></p>
+      <input id="ask-input" type="text" autocomplete="off" hidden>
+      <div class="ask-actions">
+        <button type="button" class="btn" id="ask-cancel">Cancelar</button>
+        <button type="submit" class="btn primary" id="ask-ok">Aceptar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/jspdf.umd.min.js" defer></script>
+  <script src="vendor/jspdf.plugin.autotable.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>

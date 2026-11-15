@@ -23,7 +23,17 @@ Es una aplicación web instalable (PWA): no necesita App Store ni Play Store.
    - **iPhone (Safari):** botón Compartir → *Agregar a pantalla de inicio*.
    - **Android (Chrome):** menú ⋮ → *Instalar aplicación* / *Agregar a la pantalla principal*.
 
-## Lectura automática de boletas
+## Usarla dentro de Claude (con tu cuenta, sin clave de API)
+
+La app también se publica como artifact en claude.ai (`claude.html`). Abierta desde Claude (web o app del teléfono):
+
+- La lectura de boletas usa **tu cuenta de Claude** (tu plan), sin clave de API. La primera vez Claude pide permiso.
+- Los gastos se guardan en tu cuenta (espacio privado tuyo dentro del artifact) y las fotos como archivos del artifact, así que los ves desde cualquier dispositivo.
+- El PDF y el CSV se descargan con el botón de descarga de Claude.
+
+`claude.html` se genera desde `index.html` con `python3 scripts/build_claude_html.py`; ambos comparten el mismo CSS y JavaScript.
+
+## Lectura automática de boletas (versión instalable, con clave de API)
 
 Usa Claude (de Anthropic) para leer la foto. Para activarla:
 
