@@ -88,6 +88,20 @@
         </label>
       </div>
 
+      <h2 class="section-title">Lectura automática de boletas</h2>
+      <div class="card">
+        <p class="hint">Al sacar la foto, la app lee la boleta con IA (Claude) y completa monto, fecha, concepto, N° de boleta y categoría. Necesitas una clave de API de Anthropic (se crea en <strong>console.anthropic.com</strong>, cobra por uso: aprox. 1 a 2 centavos de dólar por boleta). La clave queda guardada solo en este teléfono y no se incluye en los respaldos.</p>
+        <label class="field">
+          <span>Clave de API de Anthropic</span>
+          <input id="set-apikey" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="check">
+          <input id="set-autoscan" type="checkbox" checked>
+          <span>Leer la boleta automáticamente al tomar la foto</span>
+        </label>
+        <p class="hint" id="apikey-status"></p>
+      </div>
+
       <h2 class="section-title">Categorías</h2>
       <div class="card">
         <ul id="cat-list" class="cat-list"></ul>
@@ -144,6 +158,8 @@
           </label>
           <button type="button" class="btn" id="btn-photo-remove" hidden>Quitar</button>
         </div>
+        <button type="button" class="btn block scan-btn" id="btn-scan" hidden>✨ Leer boleta (monto, fecha y categoría)</button>
+        <div id="scan-status" class="scan-status" role="status" aria-live="polite" hidden></div>
 
         <label class="field">
           <span>Monto *</span>

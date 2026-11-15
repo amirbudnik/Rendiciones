@@ -4,6 +4,7 @@ import {
   summarize, uid, compressImage, blobToDataURL, dataURLToBlob, slug,
 } from './util.js';
 import { buildPdf, buildCsv } from './export.js';
+import { scanReceipt, ScanError } from './scan.js';
 
 const DEFAULT_CATEGORIES = [
   'Alimentación', 'Transporte', 'Combustible', 'Peajes y estacionamiento',
@@ -16,11 +17,13 @@ const $$ = sel => [...document.querySelectorAll(sel)];
 const state = {
   expenses: [],
   reports: [],
-  settings: { name: '', currency: 'CLP', categories: DEFAULT_CATEGORIES },
+  settings: { name: '', currency: 'CLP', categories: DEFAULT_CATEGORIES, apiKey: '', autoScan: true },
   filter: 'pendiente',
   editing: null,       // gasto en edición (o null si es nuevo)
   photo: null,         // { blob, width, height } de la foto en el formulario
   photoChanged: false,
+  touched: new Set(),  // campos que el usuario editó a mano (la lectura automática no los pisa)
+  scanSeq: 0,
 };
 
 const money = v => formatMoney(v, state.settings.currency);
@@ -173,6 +176,11 @@ function renderReports() {
 function renderSettings() {
   $('#set-name').value = state.settings.name || '';
   $('#set-currency').value = state.settings.currency;
+  $('#set-apikey').value = state.settings.apiKey || '';
+  $('#set-autoscan').checked = state.settings.autoScan !== false;
+  $('#apikey-status').textContent = state.settings.apiKey
+    ? '✅ Lectura automática activada.'
+    : 'Sin clave: tendrás que escribir los datos a mano.';
   const ul = $('#cat-list');
   ul.innerHTML = '';
   state.settings.categories.forEach((cat, i) => {
@@ -218,6 +226,7 @@ function renderCategoryChips(selected) {
       $$('#f-category .chip').forEach(x => { x.classList.remove('active'); x.setAttribute('aria-checked', 'false'); });
       b.classList.add('active');
       b.setAttribute('aria-checked', 'true');
+      state.touched.add('category');
     };
     box.append(b);
   }
@@ -236,6 +245,9 @@ function openForm(expense = null) {
   state.editing = expense;
   state.photo = null;
   state.photoChanged = false;
+  state.touched = new Set(expense ? ['amount', 'date', 'concept', 'category', 'doc'] : []);
+  state.scanSeq++;
+  setScanStatus(null);
   $('#form-title').textContent = expense ? 'Editar gasto' : 'Nuevo gasto';
   $('#f-amount').value = expense ? amountToInput(expense.amount, state.settings.currency) : '';
   $('#f-date').value = expense?.date || todayISO();
@@ -245,6 +257,7 @@ function openForm(expense = null) {
   $('#btn-delete').hidden = !expense;
   renderCategoryChips(expense?.category || null);
   setPhotoPreview(expense ? photoUrl(expense) : null);
+  updateScanButton();
 
   // Sugerencias de concepto a partir de gastos anteriores
   const dl = $('#concept-suggestions');
@@ -268,11 +281,75 @@ async function onPhotoSelected(ev) {
     state.photo = await compressImage(file);
     state.photoChanged = true;
     setPhotoPreview(URL.createObjectURL(state.photo.blob));
+    updateScanButton();
   } catch (err) {
     console.error(err);
     toast('No se pudo leer la imagen');
+    return;
   } finally {
     busy(false);
+  }
+  if (state.settings.apiKey && state.settings.autoScan) runScan(false);
+}
+
+// ---------------------------------------------------------------- lectura automática
+function currentPhotoBlob() {
+  if (state.photoChanged) return state.photo?.blob || null;
+  return state.editing?.photo || null;
+}
+function updateScanButton() {
+  $('#btn-scan').hidden = !currentPhotoBlob();
+}
+function setScanStatus(text, kind = '') {
+  const el = $('#scan-status');
+  el.hidden = !text;
+  el.textContent = text || '';
+  el.className = 'scan-status ' + kind;
+}
+function flash(el) {
+  el.classList.remove('autofilled');
+  void el.offsetWidth;
+  el.classList.add('autofilled');
+}
+
+// force = true cuando el usuario toca "Leer boleta": reemplaza también lo que escribió.
+async function runScan(force) {
+  const blob = currentPhotoBlob();
+  if (!blob) return;
+  if (!state.settings.apiKey) {
+    setScanStatus('Para leer boletas automáticamente, agrega tu clave de API en Ajustes.', 'error');
+    return;
+  }
+  const seq = ++state.scanSeq;
+  setScanStatus('✨ Leyendo la boleta…', 'loading');
+  $('#btn-scan').disabled = true;
+  try {
+    const r = await scanReceipt(blob, {
+      apiKey: state.settings.apiKey,
+      categories: state.settings.categories,
+      currency: state.settings.currency,
+    });
+    if (seq !== state.scanSeq || !$('#expense-dialog').open) return; // el formulario cambió mientras tanto
+    const can = f => force || !state.touched.has(f);
+    const filled = [];
+    if (r.amount && can('amount')) { $('#f-amount').value = amountToInput(r.amount, state.settings.currency); flash($('#f-amount')); filled.push('monto'); }
+    if (r.date && can('date')) { $('#f-date').value = r.date; flash($('#f-date')); filled.push('fecha'); }
+    if (r.concept && can('concept')) { $('#f-concept').value = r.concept; flash($('#f-concept')); filled.push('concepto'); }
+    if (r.docNumber && can('doc')) { $('#f-doc').value = r.docNumber; flash($('#f-doc')); filled.push('N° boleta'); }
+    if (r.category && can('category')) {
+      renderCategoryChips(r.category);
+      flash($('#f-category .chip.active'));
+      filled.push('categoría');
+    }
+    setScanStatus(filled.length
+      ? `✨ Completé: ${filled.join(', ')}. Revisa que esté todo bien antes de guardar.`
+      : '✨ Boleta leída, pero no cambié nada de lo que ya ingresaste. Toca "Leer boleta" para reemplazar.', 'ok');
+  } catch (err) {
+    if (seq !== state.scanSeq) return;
+    console.error(err);
+    setScanStatus(err instanceof ScanError ? err.message : 'No se pudo leer la boleta. Completa los datos a mano.', 'error');
+  } finally {
+    if (seq === state.scanSeq) $('#btn-scan').disabled = false;
   }
 }
 
@@ -441,7 +518,7 @@ async function backup() {
     const expenses = await Promise.all(state.expenses.map(async e => ({
       ...e, photo: e.photo ? await blobToDataURL(e.photo) : null,
     })));
-    const data = { app: 'rendiciones', version: 1, exportedAt: new Date().toISOString(), settings: state.settings, reports: state.reports, expenses };
+    const data = { app: 'rendiciones', version: 1, exportedAt: new Date().toISOString(), settings: { ...state.settings, apiKey: undefined }, reports: state.reports, expenses };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     busy(false);
     await deliver(blob, `respaldo_rendiciones_${todayISO()}.json`, 'Respaldo rendiciones');
@@ -464,7 +541,7 @@ async function restore(ev) {
     await db.putMany('reports', data.reports || []);
     if (data.settings) {
       const cats = [...new Set([...state.settings.categories, ...(data.settings.categories || [])])];
-      state.settings = { ...state.settings, ...data.settings, categories: cats };
+      state.settings = { ...state.settings, ...data.settings, apiKey: state.settings.apiKey, categories: cats };
       await saveSettings();
     }
     objectUrls.forEach(u => URL.revokeObjectURL(u));
@@ -537,7 +614,13 @@ function bind() {
     state.photo = null;
     state.photoChanged = true;
     setPhotoPreview(null);
+    updateScanButton();
+    state.scanSeq++;
+    setScanStatus(null);
   });
+  $('#btn-scan').addEventListener('click', () => runScan(true));
+  [['#f-amount', 'amount'], ['#f-date', 'date'], ['#f-concept', 'concept'], ['#f-doc', 'doc']].forEach(([sel, f]) =>
+    $(sel).addEventListener('input', () => state.touched.add(f)));
   $('#photo-preview').addEventListener('click', () => {
     $('#viewer-img').src = $('#photo-preview').src;
     $('#viewer').showModal();
@@ -558,6 +641,8 @@ function bind() {
 
   $('#set-name').addEventListener('change', async ev => { state.settings.name = ev.target.value.trim(); await saveSettings(); });
   $('#set-currency').addEventListener('change', async ev => { state.settings.currency = ev.target.value; await saveSettings(); render(); });
+  $('#set-apikey').addEventListener('change', async ev => { state.settings.apiKey = ev.target.value.trim(); await saveSettings(); renderSettings(); });
+  $('#set-autoscan').addEventListener('change', async ev => { state.settings.autoScan = ev.target.checked; await saveSettings(); });
   $('#cat-form').addEventListener('submit', addCat);
   $('#btn-backup').addEventListener('click', backup);
   $('#restore-input').addEventListener('change', restore);

@@ -5,6 +5,7 @@ App para el teléfono que simplifica las rendiciones de gastos.
 ## Qué hace
 
 - **Registrar cada gasto** con: foto de la boleta (cámara o galería), monto, fecha, concepto, categoría y N° de boleta (opcional).
+- **Lectura automática de la boleta con IA**: al sacar la foto, completa solo el monto, la fecha, el concepto, el N° de boleta y la categoría (ver más abajo).
 - **Resumen por categoría** de los gastos pendientes: toca un monto para copiarlo y pegarlo en la plataforma.
 - **PDF de la rendición** listo para subir: tabla resumen por categoría, tabla de detalle numerada y luego una página por boleta con su foto (numerada igual que en la tabla).
 - **Exportar CSV** (se abre en Excel) con el detalle y el resumen.
@@ -22,9 +23,18 @@ Es una aplicación web instalable (PWA): no necesita App Store ni Play Store.
    - **iPhone (Safari):** botón Compartir → *Agregar a pantalla de inicio*.
    - **Android (Chrome):** menú ⋮ → *Instalar aplicación* / *Agregar a la pantalla principal*.
 
+## Lectura automática de boletas
+
+Usa Claude (de Anthropic) para leer la foto. Para activarla:
+
+1. Crea una cuenta en [console.anthropic.com](https://console.anthropic.com), carga saldo y genera una clave de API.
+2. En la app: **Ajustes → Lectura automática de boletas** → pega la clave.
+
+Cada lectura cuesta aprox. 1 a 2 centavos de dólar. La clave se guarda solo en el teléfono (no va en los respaldos) y la foto se envía directamente a la API de Anthropic. Si escribiste algún campo a mano antes de que termine la lectura, no se reemplaza; el botón **✨ Leer boleta** vuelve a leerla y reemplaza todo. Sin internet o sin clave, los datos se ingresan a mano como siempre.
+
 ## Flujo de uso
 
-1. Cada vez que gastas: **＋** → *Tomar foto* → monto, concepto, categoría → **Guardar**.
+1. Cada vez que gastas: **＋** → *Tomar foto* → revisa lo que completó la lectura automática (o escríbelo) → **Guardar**.
 2. Al rendir: pestaña **Resumen** → copia los montos por categoría a la plataforma → **Generar PDF** → súbelo (o compártelo por correo/WhatsApp) → confirma para marcar los gastos como rendidos.
 
 ## Desarrollo
@@ -36,4 +46,4 @@ python3 -m http.server 8000
 # abrir http://localhost:8000
 ```
 
-Librerías incluidas en `vendor/`: [jsPDF](https://github.com/parallax/jsPDF) y [jspdf-autotable](https://github.com/simonbengtsson/jsPDF-AutoTable) (licencia MIT).
+Librerías incluidas en `vendor/`: [jsPDF](https://github.com/parallax/jsPDF) y [jspdf-autotable](https://github.com/simonbengtsson/jsPDF-AutoTable) (MIT) y el [SDK de Anthropic para TypeScript](https://github.com/anthropics/anthropic-sdk-typescript) 1.8.0 (MIT), empaquetado con esbuild en `vendor/anthropic-sdk.mjs`.
