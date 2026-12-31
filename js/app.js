@@ -499,6 +499,7 @@ async function saveForm(ev) {
   } catch (err) {
     console.error(err);
     if (err?.code === 'invalid_argument' && db.mode === 'claude') return showGate('readonly');
+    if (err?.code === 'no_assets') return toast('Tu acceso no permite subir fotos. Pide a quien te compartió la app acceso de colaborador o editor.');
     return toast(storageError(err));
   } finally {
     busy(false);

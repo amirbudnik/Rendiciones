@@ -1,28 +1,15 @@
 // Almacenamiento en la cuenta de Claude (cuando la app corre como artifact en claude.ai).
 // Cada persona guarda sus datos en su subárbol privado (data/users/<id>/...): nadie más
-// los ve, ni siquiera el dueño de la app. Las fotos van como assets del artifact; si esta
-// persona no puede subir assets, se guardan en trozos dentro de su propio subárbol.
+// los ve, ni siquiera el dueño de la app. Las fotos van como assets del artifact.
+// (photoDb: fotos antiguas guardadas en trozos; solo se leen.)
 // Misma interfaz que localDb (db.js).
-import { blobToDataURL, dataURLToBlob } from './util.js';
-
-const CHUNK = 180_000; // caracteres por documento (límite de 256 KiB por documento)
+import { dataURLToBlob } from './util.js';
 
 export function cloudDb(store, assets, uid) {
   const root = store.doc(`data/users/${uid}/app`);
   const col = name => root.collection(name);
   const photos = () => col('photos');
   const blobCache = new Map();
-
-  async function savePhotoChunks(blob) {
-    const pid = (crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
-    const data = await blobToDataURL(blob);
-    const n = Math.ceil(data.length / CHUNK);
-    for (let i = 0; i < n; i++) {
-      await photos().doc(`${pid}_${i}`).set({ i, n, data: data.slice(i * CHUNK, (i + 1) * CHUNK) });
-    }
-    blobCache.set('db:' + pid, blob);
-    return { id: pid, n };
-  }
 
   // Quita lo que no es JSON (undefined, Blob) y guarda la foto si viene como Blob.
   async function toDoc(value) {
@@ -33,7 +20,7 @@ export function cloudDb(store, assets, uid) {
         blobCache.set(up.id, v.photo);
         v.photoId = up.id;
       } else {
-        v.photoDb = await savePhotoChunks(v.photo);
+        throw Object.assign(new Error('Sin permiso para subir fotos'), { code: 'no_assets' });
       }
     }
     delete v.photo;

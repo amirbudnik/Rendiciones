@@ -38,7 +38,7 @@ Cada persona entra con **su propia cuenta de Claude**: la app la reconoce (nombr
 - La primera vez, cada persona ve una bienvenida para poner su nombre (el que sale en el PDF) y parte con las categorías del dueño de la app. Si el dueño cambia sus categorías, los demás ven en Ajustes el botón «Usar las categorías del equipo».
 - Para invitar: botón **Compartir** del artifact en Claude. Dentro de una organización de Claude (Team/Enterprise), compártela con permiso de colaborador. A alguien fuera de la organización, invítalo por correo como editor.
 - Quien no ha iniciado sesión, o solo tiene permiso para ver, recibe una pantalla que le explica qué hacer. No se le permite cargar gastos.
-- Si una persona no puede subir archivos al artifact, sus fotos se guardan en trozos dentro de su espacio privado.
+- Las fotos se suben como archivos del artifact. Quien administra el artifact (dueño y editores) puede ver la lista de archivos subidos; los datos de cada gasto sí son privados.
 
 `claude.html` se genera desde `index.html` con `python3 scripts/build_claude_html.py`; ambos comparten el mismo CSS y JavaScript.
 
