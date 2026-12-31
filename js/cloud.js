@@ -80,7 +80,7 @@ export function cloudDb(store, assets, uid) {
       }
       return null;
     },
-    // Borra la foto de un gasto ({photoId} o {photoDb}).
+    // Borra la foto de un gasto ({photoId} o {photoDb}). Devuelve true si quedó borrada.
     async dropPhoto(e) {
       try {
         if (e?.photoId) {
@@ -91,8 +91,11 @@ export function cloudDb(store, assets, uid) {
           blobCache.delete('db:' + e.photoDb.id);
           for (let i = 0; i < e.photoDb.n; i++) await photos().doc(`${e.photoDb.id}_${i}`).delete();
         }
+        return true;
       } catch (err) {
+        if (err?.code === 'not_found') return true; // ya no existía
         console.warn('No se pudo borrar la foto', err);
+        return false;
       }
     },
   };

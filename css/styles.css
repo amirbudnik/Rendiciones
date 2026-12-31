@@ -105,6 +105,7 @@ main { max-width: 640px; margin: 0 auto; padding-left: max(16px, env(safe-area-i
   display: grid; place-items: center; font-size: 1.4rem;
 }
 .thumb.missing { border: 2px dashed var(--danger); background: transparent; }
+.thumb.purged { border: 1px dashed var(--line); background: transparent; opacity: .7; }
 .item-main { flex: 1; min-width: 0; }
 .item-main .concept { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item-main .meta { color: var(--muted); font-size: .85rem; }

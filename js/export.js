@@ -102,7 +102,7 @@ export async function buildPdf({ expenses, title, name, currency, getPhoto }) {
       doc.setLineDashPattern([2, 2], 0);
       doc.rect(M, top, maxW, 60);
       doc.setLineDashPattern([], 0);
-      doc.text('Sin foto de boleta', W / 2, top + 32, { align: 'center' });
+      doc.text(e.photoPurged ? 'Foto eliminada (más de 2 meses desde el cierre)' : 'Sin foto de boleta', W / 2, top + 32, { align: 'center' });
     }
   }
 

@@ -28,6 +28,14 @@ const state = {
   scanSeq: 0,
 };
 
+// Dentro de Claude, las fotos de una rendición cerrada se borran pasados estos meses
+// desde el cierre, para liberar espacio (los datos del gasto se mantienen).
+// No aplica al dueño de la app: sus fotos se guardan siempre.
+const PHOTO_KEEP_MONTHS = 2;
+const photoExpiry = r => { const d = new Date(r.createdAt); d.setMonth(d.getMonth() + PHOTO_KEEP_MONTHS); return d; };
+const purgeOn = () => db.mode === 'claude' && !claudeCaps.isOwner;
+const shortDate = d => d.toLocaleDateString('es-CL');
+
 let db = localDb;     // se cambia a cloudDb si la app corre dentro de Claude
 let claudeCaps = { inClaude: false };
 let team = null;      // configuración común del equipo (categorías), solo dentro de Claude
@@ -126,6 +134,7 @@ function renderList() {
     thumb.className = 'thumb' + (url || hasPhoto(e) ? '' : ' missing');
     if (url) thumb.style.backgroundImage = `url("${url}")`;
     else if (hasPhoto(e)) loadPhotoUrl(e).then(u => { if (u) thumb.style.backgroundImage = `url("${u}")`; });
+    else if (e.photoPurged) { thumb.classList.remove('missing'); thumb.classList.add('purged'); thumb.textContent = '🗑️'; thumb.title = 'Foto borrada (rendición de hace más de 2 meses)'; }
     else { thumb.textContent = '⚠️'; thumb.title = 'Falta la foto de la boleta'; }
     const main = document.createElement('div');
     main.className = 'item-main';
@@ -197,7 +206,11 @@ function renderReports() {
       </div>`;
     li.querySelector('.row strong').textContent = r.title;
     li.querySelector('.row .num').textContent = money(total);
-    li.querySelector('.hint').textContent = `${items.length} gastos · cerrada el ${new Date(r.createdAt).toLocaleDateString('es-CL')}`;
+    let hint = `${items.length} gastos · cerrada el ${shortDate(new Date(r.createdAt))}`;
+    if (purgeOn()) {
+      hint += r.photosPurged ? ' · fotos ya borradas' : ` · fotos se borran el ${shortDate(photoExpiry(r))}`;
+    }
+    li.querySelector('.hint').textContent = hint;
     li.querySelector('[data-a=pdf]').onclick = () => exportPdf(items, r.title);
     li.querySelector('[data-a=csv]').onclick = () => exportCsv(items, r.title);
     li.querySelector('[data-a=reopen]').onclick = () => reopenReport(r, items);
@@ -253,6 +266,7 @@ function renderAccount() {
     if (claudeCaps.avatarUrl) img.src = claudeCaps.avatarUrl;
   }
   $('#account-owner').hidden = !claudeCaps.isOwner;
+  $('#account-purge').hidden = claudeCaps.isOwner;
   const teamCats = state.team?.categories;
   const differs = teamCats?.length && JSON.stringify(teamCats) !== JSON.stringify(state.settings.categories);
   $('#btn-team-cats').hidden = claudeCaps.isOwner || !differs;
@@ -303,6 +317,30 @@ async function finishWelcome(ev) {
   $('#welcome').close();
   render();
   toast('¡Listo! Toca ＋ para agregar tu primera boleta');
+}
+
+// Borra las fotos de las rendiciones cerradas hace más de PHOTO_KEEP_MONTHS meses.
+// Cada persona lo hace con sus propios datos al abrir la app.
+async function purgeOldPhotos() {
+  if (!purgeOn()) return;
+  const now = new Date();
+  let count = 0;
+  for (const r of state.reports) {
+    if (r.photosPurged || photoExpiry(r) > now) continue;
+    let ok = true;
+    for (const e of state.expenses.filter(x => x.reportId === r.id && (x.photoId || x.photoDb))) {
+      if (!(await db.dropPhoto(e))) { ok = false; continue; }
+      e.photoId = null; e.photoDb = null; e.photoPurged = true;
+      dropPhotoUrl(e.id);
+      await db.put('expenses', e);
+      count++;
+    }
+    if (ok) { r.photosPurged = true; await db.put('reports', r); }
+  }
+  if (count) {
+    render();
+    toast(`Se borraron ${count} foto(s) de rendiciones de hace más de ${PHOTO_KEEP_MONTHS} meses`);
+  }
 }
 
 function btn(text, label, onclick) {
@@ -565,7 +603,7 @@ async function deliver(blob, filename, title) {
 
 async function exportPdf(expenses, title) {
   if (!window.jspdf) return toast('El generador de PDF aún está cargando, intenta de nuevo');
-  const missing = expenses.filter(e => !hasPhoto(e)).length;
+  const missing = expenses.filter(e => !hasPhoto(e) && !e.photoPurged).length;
   if (missing && !(await ask(`${missing} gasto(s) no tienen foto de boleta. ¿Generar el PDF igual?`, { ok: 'Generar PDF' }))) return;
   try {
     busy('Generando PDF…');
@@ -590,8 +628,9 @@ async function closeReport() {
   const p = pending();
   if (!p.length) return;
   const title = currentTitle();
-  if (!(await ask(`¿Cerrar "${title}" y marcar ${p.length} gasto(s) por ${money(p.reduce((s, e) => s + e.amount, 0))} como rendidos?`, { ok: 'Marcar como rendidos' }))) return;
   const report = { id: uid(), title, createdAt: Date.now() };
+  const purgeNote = purgeOn() ? ` Guarda el PDF: las fotos de esta rendición se borrarán el ${shortDate(photoExpiry(report))}.` : '';
+  if (!(await ask(`¿Cerrar "${title}" y marcar ${p.length} gasto(s) por ${money(p.reduce((s, e) => s + e.amount, 0))} como rendidos?${purgeNote}`, { ok: 'Marcar como rendidos' }))) return;
   p.forEach(e => { e.status = 'rendido'; e.reportId = report.id; });
   await db.put('reports', report);
   await db.putMany('expenses', p);
@@ -871,6 +910,7 @@ function bind() {
     team.set(state.team).catch(err => console.warn('No se pudieron compartir las categorías', err));
   }
   if (state.firstRun) showWelcome();
+  else purgeOldPhotos().catch(err => console.warn('Limpieza de fotos', err));
   if (db.mode === 'local') navigator.storage?.persist?.();
   if (!window.claude && 'serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
