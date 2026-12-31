@@ -240,3 +240,20 @@ dialog.ask p { margin: 0 0 14px; }
 #ask-input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); margin-bottom: 14px; font-size: 1rem; }
 .ask-actions { display: flex; gap: 8px; justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Cuenta / equipo */
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.account-chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--surface); border-radius: 99px; padding: 4px 12px 4px 4px; cursor: pointer; font-size: .9rem; font-weight: 600; max-width: 50%; min-width: 0; }
+.account-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-chip img, .account-row img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; }
+.account-chip:not(:has(img:not([hidden]))) { padding-left: 12px; }
+.account-row { display: flex; align-items: center; gap: 12px; }
+.account-row img { width: 44px; height: 44px; }
+.welcome h2 { margin: 0 0 8px; font-size: 1.3rem; }
+.welcome p { margin: 0 0 10px; }
+.gate { position: fixed; inset: 0; z-index: 40; background: var(--bg); display: grid; place-items: center; padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
+[hidden] { display: none !important; }
+.gate-box { max-width: 420px; text-align: center; }
+.gate-icon { font-size: 3rem; }
+.gate h2 { margin: 8px 0; }
+.gate p { color: var(--muted); }

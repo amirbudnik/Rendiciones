@@ -18,6 +18,10 @@
 <body>
   <header class="topbar">
     <h1 id="view-title">Gastos</h1>
+    <button id="account-chip" class="account-chip" type="button" aria-label="Tu cuenta" hidden>
+      <img id="account-avatar" alt="" hidden>
+      <span id="account-name"></span>
+    </button>
   </header>
 
   <main>
@@ -68,6 +72,17 @@
 
     <!-- ============ AJUSTES ============ -->
     <section id="view-ajustes" class="view">
+      <div class="card account-card" id="account-card" hidden>
+        <div class="account-row">
+          <img id="account-card-avatar" alt="" hidden>
+          <div>
+            <strong id="account-card-name"></strong>
+            <div class="hint" style="margin:0">Conectado con tu cuenta de Claude</div>
+          </div>
+        </div>
+        <p class="hint">🔒 Tus gastos, fotos y rendiciones son privados: solo tú los ves. Cada persona del equipo que abre Rendiciones tiene su propio espacio.</p>
+        <p class="hint" id="account-owner" hidden>👑 Eres quien administra la app. Tus categorías son las que reciben las personas nuevas del equipo. Para invitar a alguien, usa el botón <strong>Compartir</strong> de Claude.</p>
+      </div>
       <div class="card">
         <label class="field">
           <span>Tu nombre (aparece en el PDF)</span>
@@ -116,6 +131,7 @@
           <input id="cat-new" type="text" placeholder="Nueva categoría" required>
           <button class="btn primary" type="submit">Agregar</button>
         </form>
+        <button id="btn-team-cats" class="btn block" type="button" hidden>👥 Usar las categorías del equipo</button>
       </div>
 
       <h2 class="section-title">Respaldo</h2>
@@ -208,6 +224,31 @@
     <img id="viewer-img" alt="Boleta">
     <button class="btn" id="viewer-close">Cerrar</button>
   </dialog>
+
+  <!-- Bienvenida (primera vez de cada persona) -->
+  <dialog id="welcome" class="ask welcome">
+    <form id="welcome-form">
+      <h2 id="welcome-title">Hola</h2>
+      <p>Aquí registras tus gastos con la foto de cada boleta y armas tu rendición en PDF. Lo que guardes es <strong>privado</strong>: solo tú lo ves.</p>
+      <p id="welcome-team" class="hint" hidden>Ya tienes cargadas las categorías de gasto del equipo.</p>
+      <label class="field">
+        <span>Tu nombre, como aparecerá en el PDF</span>
+        <input id="welcome-name" type="text" autocomplete="name">
+      </label>
+      <div class="ask-actions">
+        <button type="submit" class="btn primary">Comenzar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Sin acceso -->
+  <section id="gate" class="gate" hidden>
+    <div class="gate-box">
+      <div class="gate-icon">🧾</div>
+      <h2 id="gate-title"></h2>
+      <p id="gate-body"></p>
+    </div>
+  </section>
 
   <dialog id="ask-dialog" class="ask">
     <form method="dialog">

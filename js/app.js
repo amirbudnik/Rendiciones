@@ -1,5 +1,5 @@
 import { localDb } from './db.js';
-import { cloudDb } from './cloud.js';
+import { cloudDb, teamConfig } from './cloud.js';
 import { detectClaude } from './platform.js';
 import {
   formatMoney, parseAmount, amountToInput, formatDate, longDate, todayISO,
@@ -30,15 +30,25 @@ const state = {
 
 let db = localDb;     // se cambia a cloudDb si la app corre dentro de Claude
 let claudeCaps = { inClaude: false };
+let team = null;      // configuración común del equipo (categorías), solo dentro de Claude
 
 const money = v => formatMoney(v, state.settings.currency);
 const objectUrls = new Map();
-const hasPhoto = e => !!(e.photo || e.photoId);
+const hasPhoto = e => !!(e.photo || e.photoId || e.photoDb);
 const getPhoto = e => db.photoBlob(e);
 function photoUrl(e) {
   if (e.photoId) return db.photoSrc(e);
+  if (e.photoDb) return objectUrls.get(e.id) || null; // se carga aparte (loadPhotoUrl)
   if (!e.photo) return null;
   if (!objectUrls.has(e.id)) objectUrls.set(e.id, URL.createObjectURL(e.photo));
+  return objectUrls.get(e.id);
+}
+// Para fotos que no tienen URL directa: las carga y devuelve una URL local.
+async function loadPhotoUrl(e) {
+  if (objectUrls.has(e.id)) return objectUrls.get(e.id);
+  const blob = await getPhoto(e).catch(() => null);
+  if (!blob) return null;
+  objectUrls.set(e.id, URL.createObjectURL(blob));
   return objectUrls.get(e.id);
 }
 function dropPhotoUrl(id) {
@@ -52,9 +62,22 @@ async function load() {
   ]);
   state.expenses = expenses;
   state.reports = reports.sort((a, b) => b.createdAt - a.createdAt);
-  if (settings) state.settings = { ...state.settings, ...settings };
+  if (settings) {
+    state.settings = { ...state.settings, ...settings };
+  } else if (db.mode === 'claude') {
+    // Primera vez de esta persona: parte con las categorías del equipo.
+    state.firstRun = true;
+    if (state.team?.categories?.length) state.settings.categories = [...state.team.categories];
+  }
 }
-const saveSettings = () => db.put('settings', state.settings, 'main');
+async function saveSettings() {
+  await db.put('settings', state.settings, 'main');
+  // Las categorías del dueño de la app son las que reciben las personas nuevas del equipo.
+  if (team && claudeCaps.isOwner && JSON.stringify(state.team?.categories) !== JSON.stringify(state.settings.categories)) {
+    state.team = { ...(state.team || {}), categories: [...state.settings.categories] };
+    team.set(state.team).catch(err => console.warn('No se pudieron compartir las categorías', err));
+  }
+}
 
 // ---------------------------------------------------------------- navegación
 const TITLES = { gastos: 'Gastos', resumen: 'Resumen', ajustes: 'Ajustes' };
@@ -100,8 +123,9 @@ function renderList() {
     li.className = 'expense-item';
     const url = photoUrl(e);
     const thumb = document.createElement('div');
-    thumb.className = 'thumb' + (url ? '' : ' missing');
+    thumb.className = 'thumb' + (url || hasPhoto(e) ? '' : ' missing');
     if (url) thumb.style.backgroundImage = `url("${url}")`;
+    else if (hasPhoto(e)) loadPhotoUrl(e).then(u => { if (u) thumb.style.backgroundImage = `url("${u}")`; });
     else { thumb.textContent = '⚠️'; thumb.title = 'Falta la foto de la boleta'; }
     const main = document.createElement('div');
     main.className = 'item-main';
@@ -192,6 +216,7 @@ function renderSettings() {
     : 'Sin clave: tendrás que escribir los datos a mano.';
   $('#scan-claude').hidden = !claudeCaps.sample;
   $('#scan-apikey').hidden = !!claudeCaps.sample;
+  renderAccount();
   $('#local-backup-hint').hidden = db.mode === 'claude';
   $('#cloud-backup-hint').hidden = db.mode !== 'claude';
   const ul = $('#cat-list');
@@ -215,6 +240,71 @@ function renderSettings() {
     });
   }
 }
+function renderAccount() {
+  const inCloud = db.mode === 'claude';
+  $('#account-card').hidden = !inCloud;
+  $('#account-chip').hidden = !inCloud;
+  if (!inCloud) return;
+  const name = claudeCaps.name || 'Tu cuenta';
+  $('#account-name').textContent = name.split(' ')[0];
+  $('#account-card-name').textContent = name;
+  for (const img of [$('#account-avatar'), $('#account-card-avatar')]) {
+    img.hidden = !claudeCaps.avatarUrl;
+    if (claudeCaps.avatarUrl) img.src = claudeCaps.avatarUrl;
+  }
+  $('#account-owner').hidden = !claudeCaps.isOwner;
+  const teamCats = state.team?.categories;
+  const differs = teamCats?.length && JSON.stringify(teamCats) !== JSON.stringify(state.settings.categories);
+  $('#btn-team-cats').hidden = claudeCaps.isOwner || !differs;
+}
+async function useTeamCategories() {
+  const cats = state.team?.categories;
+  if (!cats?.length) return;
+  if (!(await ask('¿Reemplazar tus categorías por las del equipo? Tus gastos conservan la categoría que ya tienen.', { ok: 'Usar las del equipo' }))) return;
+  state.settings.categories = [...cats];
+  await saveSettings();
+  render();
+  toast('Categorías del equipo aplicadas');
+}
+
+// Pantallas que bloquean la app cuando la persona no puede usarla.
+function showGate(kind) {
+  const texts = {
+    signin: ['Entra con tu cuenta de Claude', 'Para registrar tus rendiciones necesitas tu propia cuenta de Claude. Inicia sesión y vuelve a abrir este enlace. Si ya entraste, tu cuenta debe pertenecer al mismo equipo de Claude que la persona que te compartió la app.'],
+    readonly: ['Tienes acceso solo para ver', 'Pide a quien te compartió Rendiciones que te dé acceso para editar (o de colaborador). Luego vuelve a abrir el enlace.'],
+    offline: ['No se pudo conectar', 'No pudimos conectar con tu cuenta de Claude. Revisa tu conexión y vuelve a abrir la app.'],
+  };
+  const [title, body] = texts[kind];
+  $('#gate-title').textContent = title;
+  $('#gate-body').textContent = body;
+  $('#gate').hidden = false;
+  $('#fab').hidden = true;
+}
+
+// Bienvenida la primera vez que alguien del equipo abre la app.
+function showWelcome() {
+  const first = (claudeCaps.name || '').split(' ')[0];
+  $('#welcome-title').textContent = first ? `Hola, ${first}` : 'Hola';
+  $('#welcome-name').value = state.settings.name || claudeCaps.name || '';
+  $('#welcome-team').hidden = !state.team?.categories?.length || claudeCaps.isOwner;
+  $('#welcome').showModal();
+}
+async function finishWelcome(ev) {
+  ev.preventDefault();
+  state.settings.name = $('#welcome-name').value.trim();
+  try {
+    await saveSettings();
+  } catch (err) {
+    console.error(err);
+    $('#welcome').close();
+    return showGate(err?.code === 'invalid_argument' ? 'readonly' : 'offline');
+  }
+  state.firstRun = false;
+  $('#welcome').close();
+  render();
+  toast('¡Listo! Toca ＋ para agregar tu primera boleta');
+}
+
 function btn(text, label, onclick) {
   const b = document.createElement('button');
   b.type = 'button';
@@ -272,6 +362,9 @@ function openForm(expense = null) {
   $('#btn-delete').hidden = !expense;
   renderCategoryChips(expense?.category || null);
   setPhotoPreview(expense ? photoUrl(expense) : null);
+  if (expense && !photoUrl(expense) && hasPhoto(expense)) {
+    loadPhotoUrl(expense).then(u => { if (u && state.editing === expense && !state.photoChanged) setPhotoPreview(u); });
+  }
   updateScanButton();
 
   // Sugerencias de concepto a partir de gastos anteriores
@@ -388,10 +481,11 @@ async function saveForm(ev) {
   const prev = state.editing;
   const e = prev ? { ...prev } : { id: uid(), createdAt: Date.now(), photo: null };
   Object.assign(e, { amount, date, concept, category, docNumber: $('#f-doc').value.trim(), status: $('#f-status').value });
-  const oldPhotoId = state.photoChanged ? e.photoId : null;
+  const oldPhoto = state.photoChanged ? { photoId: e.photoId, photoDb: e.photoDb } : null;
   if (state.photoChanged) {
     e.photo = state.photo?.blob || null;
     e.photoId = null;
+    e.photoDb = null;
     e.photoW = state.photo?.width ?? null;
     e.photoH = state.photo?.height ?? null;
     dropPhotoUrl(e.id);
@@ -404,11 +498,12 @@ async function saveForm(ev) {
     stored = await db.put('expenses', e);
   } catch (err) {
     console.error(err);
+    if (err?.code === 'invalid_argument' && db.mode === 'claude') return showGate('readonly');
     return toast(storageError(err));
   } finally {
     busy(false);
   }
-  if (oldPhotoId) db.dropPhoto(oldPhotoId);
+  if (oldPhoto) db.dropPhoto(oldPhoto);
   const i = state.expenses.findIndex(x => x.id === stored.id);
   if (i >= 0) state.expenses[i] = stored; else state.expenses.push(stored);
   $('#expense-dialog').close();
@@ -420,7 +515,7 @@ async function deleteExpense() {
   const e = state.editing;
   if (!e || !(await ask(`¿Eliminar "${e.concept}" por ${money(e.amount)}?`, { ok: 'Eliminar', danger: true }))) return;
   await db.del('expenses', e.id);
-  if (e.photoId) db.dropPhoto(e.photoId);
+  db.dropPhoto(e);
   dropPhotoUrl(e.id);
   state.expenses = state.expenses.filter(x => x.id !== e.id);
   $('#expense-dialog').close();
@@ -473,7 +568,7 @@ async function exportPdf(expenses, title) {
   if (missing && !(await ask(`${missing} gasto(s) no tienen foto de boleta. ¿Generar el PDF igual?`, { ok: 'Generar PDF' }))) return;
   try {
     busy('Generando PDF…');
-    const blob = await buildPdf({ expenses, title, name: state.settings.name, currency: state.settings.currency, getPhoto });
+    const blob = await buildPdf({ expenses, title, name: state.settings.name || claudeCaps.name || '', currency: state.settings.currency, getPhoto });
     busy(false);
     await deliver(blob, `${slug(title)}.pdf`, title);
     return true;
@@ -558,7 +653,7 @@ async function backup() {
   busy('Preparando respaldo…');
   try {
     const expenses = await Promise.all(state.expenses.map(async e => ({
-      ...e, photoId: undefined, photo: hasPhoto(e) ? await getPhoto(e).then(b => (b ? blobToDataURL(b) : null)).catch(() => null) : null,
+      ...e, photoId: undefined, photoDb: undefined, photo: hasPhoto(e) ? await getPhoto(e).then(b => (b ? blobToDataURL(b) : null)).catch(() => null) : null,
     })));
     const data = { app: 'rendiciones', version: 1, exportedAt: new Date().toISOString(), settings: { ...state.settings, apiKey: undefined }, reports: state.reports, expenses };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -605,7 +700,7 @@ async function wipe() {
   if (typed?.trim?.().toUpperCase() !== 'BORRAR') return;
   busy('Borrando…');
   try {
-    for (const e of state.expenses) if (e.photoId) await db.dropPhoto(e.photoId);
+    for (const e of state.expenses) if (e.photoId || e.photoDb) await db.dropPhoto(e);
     await db.clear('expenses');
     await db.clear('reports');
   } finally {
@@ -729,6 +824,10 @@ function bind() {
   $('#set-apikey').addEventListener('change', async ev => { state.settings.apiKey = ev.target.value.trim(); await saveSettings(); renderSettings(); });
   ['#set-autoscan', '#set-autoscan-claude'].forEach(sel => $(sel).addEventListener('change', async ev => { state.settings.autoScan = ev.target.checked; await saveSettings(); renderSettings(); }));
   $('#cat-form').addEventListener('submit', addCat);
+  $('#btn-team-cats').addEventListener('click', useTeamCategories);
+  $('#account-chip').addEventListener('click', () => showView('ajustes'));
+  $('#welcome-form').addEventListener('submit', finishWelcome);
+  $('#welcome').addEventListener('cancel', ev => ev.preventDefault());
   $('#btn-backup').addEventListener('click', backup);
   $('#restore-input').addEventListener('change', restore);
   $('#btn-wipe').addEventListener('click', wipe);
@@ -740,8 +839,18 @@ function bind() {
   if (window.claude?.use) {
     busy('Conectando con tu cuenta de Claude…');
     claudeCaps = await detectClaude().catch(() => ({ inClaude: false }));
-    if (claudeCaps.store) db = cloudDb(claudeCaps.store, claudeCaps.assets, claudeCaps.uid);
     document.documentElement.classList.toggle('in-claude', claudeCaps.inClaude);
+    if (claudeCaps.inClaude) {
+      // Dentro de Claude cada persona entra con su cuenta; sin cuenta o sin permiso no se puede usar.
+      const gate = !claudeCaps.uid ? 'signin' : claudeCaps.canWrite === false ? 'readonly' : !claudeCaps.store ? 'offline' : null;
+      if (gate) {
+        busy(false);
+        return showGate(gate);
+      }
+      db = cloudDb(claudeCaps.store, claudeCaps.assets, claudeCaps.uid);
+      team = teamConfig(claudeCaps.store);
+      state.team = await team.get();
+    }
   }
   try {
     busy('Cargando…');
@@ -754,6 +863,13 @@ function bind() {
   }
   $('#report-title').placeholder = defaultTitle();
   render();
+  // El dueño publica sus categorías para el equipo (si aún no están o cambiaron).
+  if (team && claudeCaps.isOwner && !state.firstRun &&
+      JSON.stringify(state.team?.categories) !== JSON.stringify(state.settings.categories)) {
+    state.team = { ...(state.team || {}), categories: [...state.settings.categories] };
+    team.set(state.team).catch(err => console.warn('No se pudieron compartir las categorías', err));
+  }
+  if (state.firstRun) showWelcome();
   if (db.mode === 'local') navigator.storage?.persist?.();
   if (!window.claude && 'serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});

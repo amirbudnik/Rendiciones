@@ -31,6 +31,15 @@ La app también se publica como artifact en claude.ai (`claude.html`). Abierta d
 - Los gastos se guardan en tu cuenta (espacio privado tuyo dentro del artifact) y las fotos como archivos del artifact, así que los ves desde cualquier dispositivo.
 - El PDF y el CSV se descargan con el botón de descarga de Claude.
 
+### Compartirla con el equipo
+
+Cada persona entra con **su propia cuenta de Claude**: la app la reconoce (nombre y foto arriba a la derecha) y le da un espacio privado. Nadie ve los gastos de otro, ni siquiera quien administra la app. La lectura de boletas usa el plan de Claude de cada persona.
+
+- La primera vez, cada persona ve una bienvenida para poner su nombre (el que sale en el PDF) y parte con las categorías del dueño de la app. Si el dueño cambia sus categorías, los demás ven en Ajustes el botón «Usar las categorías del equipo».
+- Para invitar: botón **Compartir** del artifact en Claude. Dentro de una organización de Claude (Team/Enterprise), compártela con permiso de colaborador. A alguien fuera de la organización, invítalo por correo como editor.
+- Quien no ha iniciado sesión, o solo tiene permiso para ver, recibe una pantalla que le explica qué hacer. No se le permite cargar gastos.
+- Si una persona no puede subir archivos al artifact, sus fotos se guardan en trozos dentro de su espacio privado.
+
 `claude.html` se genera desde `index.html` con `python3 scripts/build_claude_html.py`; ambos comparten el mismo CSS y JavaScript.
 
 ## Lectura automática de boletas (versión instalable, con clave de API)

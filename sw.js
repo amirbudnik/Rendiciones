@@ -1,8 +1,8 @@
 // Service worker: guarda la app en caché para que funcione sin internet.
-const CACHE = 'rendiciones-v3';
+const CACHE = 'rendiciones-v4';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
-  'js/app.js', 'js/db.js', 'js/util.js', 'js/export.js', 'js/scan.js',
+  'js/app.js', 'js/db.js', 'js/util.js', 'js/export.js', 'js/scan.js', 'js/cloud.js', 'js/platform.js',
   'vendor/jspdf.umd.min.js', 'vendor/jspdf.plugin.autotable.min.js', 'vendor/anthropic-sdk.mjs',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
